@@ -5,7 +5,6 @@ const STOPS=[
 ];
 const GEO='https://api.transitous.org/api/v1/geocode';
 const BASE='https://api.transitous.org/api/v1/stoptimes';
-const PROXY='https://api.allorigins.win/raw?url=';
 const $=id=>document.getElementById(id);
 const hhmm=d=>new Intl.DateTimeFormat('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'}).format(d);
 const shortName=h=>(h||'').replace(/^(Köln|Bonn|Wesseling|Leverkusen)\s+/,'').split(/\s+/).slice(0,2).join(' ');
@@ -25,11 +24,7 @@ function readParams(){
 const fetchT=(u,ms)=>{ const c=new AbortController(); const t=setTimeout(()=>c.abort(),ms);
   return fetch(u,{signal:c.signal}).finally(()=>clearTimeout(t)); };
 async function grab(u){
-  try{
-    const r=await fetchT(u,8000); if(!r.ok) throw 0; return await r.json();
-  }catch(e){
-    const r=await fetchT(PROXY+encodeURIComponent(u),8000); if(!r.ok) throw 0; return await r.json();
-  }
+  const r=await fetchT(u,8000); if(!r.ok) throw 0; return await r.json();
 }
 const url=(id,n,time)=>`${BASE}?stopId=${encodeURIComponent(id)}&n=${n}`+(time?`&time=${encodeURIComponent(time)}`:'')+`&_=${Date.now()}`;
 
