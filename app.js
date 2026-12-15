@@ -113,9 +113,10 @@ function drawChips(){
     b.className='chip'; b.textContent=l;
     b.setAttribute('aria-pressed', String(l===line));
     // Dot: when this line leaves next (the chosen direction for the chosen line).
-    const r=runsFor(l, l===line ? dir : null);
+    const now=Date.now();
+    const r=runsFor(l, l===line ? dir : null).filter(x=>x.when>now);
     const d=document.createElement('i');
-    d.className='dot '+(r.length ? moodOf(minsTo(r[0].when)) : 'none');
+    d.className='dot '+(r.length ? moodOf((r[0].when-now)/60000) : 'none');
     b.appendChild(d);
     b.onclick=()=>{ line=l; dir=null; lastRuns=null; clearPin(); draw(); };
     bar.appendChild(b);
