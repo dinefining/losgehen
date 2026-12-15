@@ -1,23 +1,36 @@
-// Stops are found by name at runtime (Transitous stop IDs aren't always the official ones).
-// Any one stop of the station is enough: Transitous returns departures for all stops with the same name.
-const STOPS=[
-  {name:'Friesenplatz', q:'Köln Friesenplatz', lat:50.9406, lon:6.9403}
-];
+// Default stop for everyone. Its ID is looked up by name the first time (Transitous IDs
+// aren't always the official ones). Any one stop of a station is enough: Transitous
+// returns departures for all stops with the same name.
+const DEFAULT_STOP={name:'Friesenplatz', q:'Köln Friesenplatz', lat:50.9406, lon:6.9403};
 const GEO='https://api.transitous.org/api/v1/geocode';
 const BASE='https://api.transitous.org/api/v1/stoptimes';
 const $=id=>document.getElementById(id);
 const hhmm=d=>new Intl.DateTimeFormat('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'}).format(d);
-const shortName=h=>(h||'').replace(/^(Köln|Bonn|Wesseling|Leverkusen)\s+/,'').split(/\s+/).slice(0,2).join(' ');
+const CITY=/^(Köln|Bonn|Wesseling|Leverkusen)[\s,]+/;
+const shortName=h=>(h||'').replace(CITY,'').split(/\s+/).slice(0,2).join(' ');
+const stopLabel=n=>(n||'').replace(CITY,'');
 
-let all=[], line=null, dir=null, tab='next', lastRuns=null;
+// Colours by minutes to departure: red under 2, amber under 5, green otherwise.
+const MOODS={
+  red:  {bg:['#7A2420','#4E1714','#260D0C','#0B0403'], card:['#E0523F','#C93A2A','#A82A1D']},
+  amber:{bg:['#7A5E20','#4E3B14','#261D0C','#0B0703'], card:['#E0A62F','#C98C22','#A87418']},
+  green:{bg:['#2F7230','#1B4A1C','#0C2410','#040B05'], card:['#58BC3E','#44A630','#2E8A22']}
+};
+const moodOf=m=>m<2?'red':m<5?'amber':'green';
+
+let stop=null, all=[], line=null, dir=null, tab='next', lastRuns=null, mood='green';
+
+function store(k){ try{ return JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ return null; } }
+function keep(k,v){ try{ v==null ? localStorage.removeItem(k) : localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
 
 function readParams(){
   const p=new URLSearchParams(location.search);
-  const saved=(()=>{ try{ return JSON.parse(localStorage.getItem('kvb')||'null'); }catch(e){ return null; } })();
+  const saved=store('kvb');
   const src=p.get('line')||p.get('dir') ? {line:p.get('line'),dir:p.get('dir')} : saved;
   if(src){ line=src.line||null; dir=src.dir||null; }
-  $('pinBtn').dataset.on = saved ? 'true' : 'false';
-  $('pinTxt').textContent = saved ? 'Default set' : 'Set default';
+  stop = (saved && saved.stop && saved.stop.id) ? saved.stop : {...DEFAULT_STOP, id:store('kvbStopId')};
+  $('stopInput').value=stopLabel(stop.name);
+  setPin(!!saved);
 }
 
 // Give up on a request after a few seconds instead of hanging on "loading".
@@ -27,78 +40,89 @@ async function grab(u){
   const r=await fetchT(u,8000); if(!r.ok) throw 0; return await r.json();
 }
 const url=(id,n,time)=>`${BASE}?stopId=${encodeURIComponent(id)}&n=${n}`+(time?`&time=${encodeURIComponent(time)}`:'')+`&_=${Date.now()}`;
+const geocode=async q=>{
+  const j=await grab(`${GEO}?text=${encodeURIComponent(q)}&type=STOP`);
+  return (Array.isArray(j)?j:[]).filter(m=>m.id && (!m.type||m.type==='STOP'));
+};
 
-const stopKey=st=>'kvbStop:'+st.name;
-async function findStop(st){
-  const j=await grab(`${GEO}?text=${encodeURIComponent(st.q)}&type=STOP`);
+async function findDefault(){
+  const st=DEFAULT_STOP;
   const near=m=>Math.abs(m.lat-st.lat)<0.01 && Math.abs(m.lon-st.lon)<0.015;
-  const hits=(Array.isArray(j)?j:[]).filter(m=>m.id && (!m.type||m.type==='STOP'));
+  const hits=await geocode(st.q);
   const m=hits.find(m=>near(m) && (m.name||'').includes(st.name)) || hits.find(near);
   if(!m) throw 0;
-  try{ localStorage.setItem(stopKey(st), m.id); }catch(e){}
+  keep('kvbStopId', m.id);
   return m.id;
 }
-async function timesFor(st){
-  let id=null; try{ id=localStorage.getItem(stopKey(st)); }catch(e){}
-  if(id){
-    try{ const j=await grab(url(id,40)); if((j.stopTimes||[]).length) return j.stopTimes; }catch(e){}
-    try{ localStorage.removeItem(stopKey(st)); }catch(e){}
-  }
-  id=await findStop(st);
-  const j=await grab(url(id,40));
+async function stopId(){
+  if(!stop.id) stop.id = stop.q ? await findDefault() : null;
+  if(!stop.id) throw 0;
+  return stop.id;
+}
+async function timesFor(n,time){
+  try{
+    const j=await grab(url(await stopId(),n,time));
+    if((j.stopTimes||[]).length || !stop.q) return j.stopTimes||[];
+  }catch(e){ if(!stop.q) throw e; }
+  // The saved default ID stopped working: look it up again once.
+  stop.id=null; keep('kvbStopId',null);
+  const j=await grab(url(await stopId(),n,time));
   return j.stopTimes||[];
 }
+
+let loading=false;
 async function load(){
-  const res=await Promise.all(STOPS.map(async st=>{
-    try{
-      const t=await timesFor(st);
-      return t.filter(s=>s.place).map(s=>({...s, stop:st.name}));
-    }catch(e){ return []; }
-  }));
-  all=res.flat();
-  if(!all.length){ fail('no connection — tap to retry'); return; }
+  if(loading) return; loading=true;
+  const forStop=stop;
+  let t=null; try{ t=await timesFor(40); }catch(e){}
+  loading=false;
+  if(forStop!==stop) return load();
+  if(!t){ fail('no connection — tap to retry'); return; }
+  all=t.filter(s=>s.place);
   draw();
 }
-function fail(t){ $('hero').hidden=true; $('list').hidden=true; $('msg').hidden=false; $('msg').textContent=t; }
+function fail(t){ $('hero').hidden=true; $('list').hidden=true; $('msg').hidden=false; $('msg').textContent=t; setMood('green'); drawChips(); }
 
+const depart=s=>new Date(s.place.departure||s.place.scheduledDeparture);
 const live = () => {
   const now=Date.now();
-  return all.filter(s=>!s.cancelled && !s.tripCancelled &&
-    new Date(s.place.departure||s.place.scheduledDeparture).getTime() > now-60000);
+  return all.filter(s=>!s.cancelled && !s.tripCancelled && depart(s).getTime() > now-60000);
 };
-const lines=()=>[...new Set(live().map(s=>s.routeShortName))].sort((a,b)=>(+a||999)-(+b||999));
+const byNum=(a,b)=>(+a||999)-(+b||999)||String(a).localeCompare(String(b));
+const lines=()=>[...new Set(live().map(s=>s.routeShortName))].sort(byNum);
+const allLines=()=>[...new Set(all.map(s=>s.routeShortName))].sort(byNum);
 const dirs =()=>[...new Set(live().filter(s=>s.routeShortName===line).map(s=>s.headsign))];
-const disrupted=l=>all.some(s=>s.routeShortName===l && (s.cancelled||s.tripCancelled));
 
 function runsFor(l,d){
-  const now=Date.now();
-  return live().filter(s=>s.routeShortName===l && s.headsign===d)
-    .map(s=>({when:new Date(s.place.departure||s.place.scheduledDeparture),
-              track:s.place.track||s.place.scheduledTrack||null, stop:s.stop}))
+  return live().filter(s=>s.routeShortName===l && (d==null || s.headsign===d))
+    .map(s=>({when:depart(s), track:s.place.track||s.place.scheduledTrack||null}))
     .sort((a,b)=>a.when-b.when);
 }
+const minsTo=w=>Math.max(0,Math.round((w-Date.now())/60000));
 
 function drawChips(){
   const bar=$('lineBar');
   [...bar.querySelectorAll('.chip')].forEach(c=>c.remove());
-  lines().forEach(l=>{
+  allLines().forEach(l=>{
     const b=document.createElement('button');
     b.className='chip'; b.textContent=l;
     b.setAttribute('aria-pressed', String(l===line));
-    if(disrupted(l)){ const d=document.createElement('i'); d.className='dot'; b.appendChild(d); }
+    // Dot: when this line leaves next (the chosen direction for the chosen line).
+    const r=runsFor(l, l===line ? dir : null);
+    const d=document.createElement('i');
+    d.className='dot '+(r.length ? moodOf(minsTo(r[0].when)) : 'none');
+    b.appendChild(d);
     b.onclick=()=>{ line=l; dir=null; lastRuns=null; clearPin(); draw(); };
     bar.appendChild(b);
   });
 }
 
 function setMood(m){
-  const bg=$('bg'), hero=$('hero');
-  let a,b,c,d,h1,h2,h3;
-  if(m<2){      a='#7A2420'; b='#4E1714'; c='#260D0C'; d='#0B0403'; h1='#E0523F'; h2='#C93A2A'; h3='#A82A1D'; }
-  else if(m<5){ a='#7A5E20'; b='#4E3B14'; c='#261D0C'; d='#0B0703'; h1='#E0A62F'; h2='#C98C22'; h3='#A87418'; }
-  else {        a='#2F7230'; b='#1B4A1C'; c='#0C2410'; d='#040B05'; h1='#58BC3E'; h2='#44A630'; h3='#2E8A22'; }
-  bg.style.background=`linear-gradient(135deg,${a} 0%,${b} 28%,${c} 58%,${d} 100%)`;
-  hero.style.background=`linear-gradient(135deg,${h1} 0%,${h2} 45%,${h3} 100%)`;
+  mood=m;
+  const {bg:[a,b,c,d],card:[h1,h2,h3]}=MOODS[m];
+  $('bg').style.background=`linear-gradient(135deg,${a} 0%,${b} 28%,${c} 58%,${d} 100%)`;
+  $('hero').style.background=`linear-gradient(135deg,${h1} 0%,${h2} 45%,${h3} 100%)`;
+  document.documentElement.style.setProperty('--edge',d);
   document.querySelector('meta[name=theme-color]').setAttribute('content',d);
 }
 
@@ -109,60 +133,89 @@ function draw(){
   const D=dirs();
   if(!D.includes(dir)) dir = D.find(x=>/Schlebusch/.test(x)) || D[0];
 
-  drawChips();
-  $('dirTxt').textContent='ri: '+shortName(dir);
-  $('dirBtn').disabled = D.length<2;
-
   const runs=runsFor(line,dir);
   if(!runs.length){ fail('nothing scheduled right now'); return; }
   $('msg').hidden=true; $('hero').hidden=false; $('list').hidden=false;
 
-  const now=Date.now();
-  const m=Math.max(0,Math.round((runs[0].when-now)/60000));
+  $('dirTxt').textContent='ri: '+shortName(dir);
+  $('dirBtn').disabled = D.length<2;
+  const m=minsTo(runs[0].when);
   const el=$('mins');
   el.className='mins'+(String(m).length>1?' two':'');
   el.innerHTML='<span>'+m+'&prime;</span>';
   $('atTxt').textContent='at '+hhmm(runs[0].when);
   $('platTxt').textContent = runs[0].track ? 'Platform '+runs[0].track : '';
-  $('stopName').textContent = runs[0].stop;
-  setMood(m);
-
+  setMood(moodOf(m));
+  drawChips();
   drawRows(runs);
 }
 
 function drawRows(runs){
-  const now=Date.now();
-  const src = tab==='next' ? runs.slice(1,3) : (lastRuns||[]);
+  const src = tab==='next' ? runs.slice(1,4) : (lastRuns||[]);
   $('tabNext').setAttribute('aria-selected', String(tab==='next'));
   $('tabLast').setAttribute('aria-selected', String(tab==='last'));
   if(tab==='last' && !lastRuns){ $('rows').innerHTML='<div class="empty">checking…</div>'; return; }
   if(!src.length){ $('rows').innerHTML='<div class="empty">nothing further today</div>'; return; }
   $('rows').innerHTML=src.map(s=>
-    `<div class="row"><b>${hhmm(s.when)}</b><i></i><em>in ${Math.round((s.when-now)/60000)} min</em></div>`
+    `<div class="row"><b>${hhmm(s.when)}</b><i></i><em>in ${minsTo(s.when)} min</em></div>`
   ).join('');
 }
 
 async function loadLast(){
   const d=new Date(); d.setHours(22,30,0,0);
-  const res=await Promise.all(STOPS.map(async st=>{
-    try{
-      let id=null; try{ id=localStorage.getItem(stopKey(st)); }catch(e){}
-      if(!id) id=await findStop(st);
-      const j=await grab(url(id,60,d.toISOString()));
-      return (j.stopTimes||[]).filter(s=>s.place).map(s=>({...s, stop:st.name}));
-    }catch(e){ return []; }
-  }));
-  const rows=res.flat()
-    .filter(s=>s.routeShortName===line && s.headsign===dir && !s.cancelled && !s.tripCancelled)
-    .map(s=>({when:new Date(s.place.departure||s.place.scheduledDeparture)}))
-    .sort((a,b)=>a.when-b.when);
+  let t=[]; try{ t=await timesFor(60,d.toISOString()); }catch(e){}
+  const rows=t.filter(s=>s.place && s.routeShortName===line && s.headsign===dir && !s.cancelled && !s.tripCancelled)
+    .map(s=>({when:depart(s)})).sort((a,b)=>a.when-b.when);
   lastRuns = rows.length ? [rows[rows.length-1]] : [];
   drawRows(runsFor(line,dir));
 }
 
-function clearPin(){
-  localStorage.removeItem('kvb');
-  $('pinBtn').dataset.on='false'; $('pinTxt').textContent='Set default';
+function setPin(on){
+  $('pinBtn').dataset.on=String(on); $('pinTxt').textContent = on ? 'Default set' : 'Set default';
+}
+function clearPin(){ keep('kvb',null); setPin(false); }
+
+/* ---- Stop search ---- */
+const input=$('stopInput'), sugg=$('sugg');
+let searchT=null, searchN=0, picks=[];
+function closeSugg(){ sugg.hidden=true; sugg.innerHTML=''; picks=[]; }
+function showSugg(list){
+  picks=list;
+  if(!list.length){ sugg.innerHTML='<div class="sempty">no stops found</div>'; sugg.hidden=false; return; }
+  sugg.innerHTML=list.map((m,i)=>`<button type="button" data-i="${i}">${m.name.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}</button>`).join('');
+  sugg.hidden=false;
+}
+input.addEventListener('focus',()=>{ input.select(); });
+input.addEventListener('input',()=>{
+  clearTimeout(searchT);
+  const q=input.value.trim();
+  if(q.length<2){ closeSugg(); return; }
+  searchT=setTimeout(async()=>{
+    const n=++searchN;
+    let hits=[]; try{ hits=await geocode(q); }catch(e){}
+    if(n!==searchN || document.activeElement!==input) return;
+    const seen=new Set();
+    showSugg(hits.filter(m=>!seen.has(m.name) && seen.add(m.name)).slice(0,6));
+  },250);
+});
+input.addEventListener('keydown',e=>{
+  if(e.key==='Enter' && picks[0]){ e.preventDefault(); pick(picks[0]); }
+  if(e.key==='Escape'){ input.blur(); }
+});
+input.addEventListener('blur',()=>setTimeout(()=>{
+  if(document.activeElement===input) return;
+  closeSugg(); input.value=stopLabel(stop.name);
+},150));
+sugg.addEventListener('pointerdown',e=>e.preventDefault()); // keep focus while choosing
+sugg.addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(b) pick(picks[+b.dataset.i]);
+});
+function pick(m){
+  stop={id:m.id, name:m.name};
+  closeSugg(); input.value=stopLabel(m.name); input.blur();
+  all=[]; line=null; dir=null; lastRuns=null; clearPin();
+  $('hero').hidden=true; $('list').hidden=true; $('msg').hidden=false; $('msg').textContent='loading';
+  drawChips(); load();
 }
 
 $('dirBtn').onclick=()=>{
@@ -174,10 +227,11 @@ $('tabLast').onclick=()=>{ tab='last'; drawRows(runsFor(line,dir)); if(!lastRuns
 $('msg').onclick=load;
 $('pinBtn').onclick=()=>{
   if($('pinBtn').dataset.on==='true'){ clearPin(); return; }
-  try{ localStorage.setItem('kvb', JSON.stringify({line,dir})); }catch(e){}
-  $('pinBtn').dataset.on='true'; $('pinTxt').textContent='Default set';
+  const s = stop.q ? null : {id:stop.id, name:stop.name}; // the default stop needs no saving
+  keep('kvb', {line,dir,stop:s});
+  setPin(true);
 };
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden) load(); });
-setInterval(load,30000);
+setInterval(()=>{ if(!document.hidden) load(); },30000);
 readParams();
 load();
