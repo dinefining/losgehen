@@ -14,7 +14,7 @@ const stopLabel=n=>(n||'').replace(CITY,'');
 const MOODS={
   red:  {top:'#5E0805', card:['#E0261C','#BC1E24','#8E1410']},
   amber:{top:'#5A3A00', card:['#EFA800','#D08A00','#A86A00']},
-  green:{top:'#035700', card:['#06B701','#069601','#047301']}
+  green:{top:'#035800', card:['#06BB00','#059600','#047000']}
 };
 const moodOf=m=>m<2?'red':m<5?'amber':'green';
 
@@ -163,7 +163,7 @@ function drawRows(runs){
   if(tab==='last' && !lastRuns){ $('rows').innerHTML='<div class="empty">checking…</div>'; return; }
   if(!src.length){ $('rows').innerHTML='<div class="empty">nothing further today</div>'; return; }
   $('rows').innerHTML=src.map(s=>
-    `<div class="row"><b>${hhmm(s.when)}</b><i></i><em>in ${minsTo(s.when)} min</em></div>`
+    `<div class="row"><b>${hhmm(s.when)}</b><img class="dash" src="img/dash.svg" alt=""><em>in ${minsTo(s.when)} min</em></div>`
   ).join('');
 }
 
