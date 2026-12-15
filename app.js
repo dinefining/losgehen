@@ -12,9 +12,9 @@ const stopLabel=n=>(n||'').replace(CITY,'');
 
 // Colours by minutes to departure: red under 2, amber under 5, green otherwise.
 const MOODS={
-  red:  {bg:['#7A2420','#4E1714','#260D0C','#0B0403'], card:['#E0523F','#C93A2A','#A82A1D']},
-  amber:{bg:['#7A5E20','#4E3B14','#261D0C','#0B0703'], card:['#E0A62F','#C98C22','#A87418']},
-  green:{bg:['#2F7230','#1B4A1C','#0C2410','#040B05'], card:['#58BC3E','#44A630','#2E8A22']}
+  red:  {top:'#5E0805', card:['#E0261C','#BC1E24','#8E1410']},
+  amber:{top:'#5A3A00', card:['#EFA800','#D08A00','#A86A00']},
+  green:{top:'#035700', card:['#06B701','#069601','#047301']}
 };
 const moodOf=m=>m<2?'red':m<5?'amber':'green';
 
@@ -125,11 +125,9 @@ function drawChips(){
 
 function setMood(m){
   mood=m;
-  const {bg:[a,b,c,d],card:[h1,h2,h3]}=MOODS[m];
-  $('bg').style.background=`linear-gradient(135deg,${a} 0%,${b} 28%,${c} 58%,${d} 100%)`;
-  $('hero').style.background=`linear-gradient(135deg,${h1} 0%,${h2} 45%,${h3} 100%)`;
-  document.documentElement.style.setProperty('--edge',d);
-  document.querySelector('meta[name=theme-color]').setAttribute('content',d);
+  const {top,card:[c1,c2,c3]}=MOODS[m], r=document.documentElement.style;
+  r.setProperty('--top',top); r.setProperty('--c1',c1); r.setProperty('--c2',c2); r.setProperty('--c3',c3);
+  document.querySelector('meta[name=theme-color]').setAttribute('content',top);
 }
 
 function draw(){
@@ -143,21 +141,22 @@ function draw(){
   if(!runs.length){ fail('nothing scheduled right now'); return; }
   $('msg').hidden=true; $('hero').hidden=false; $('list').hidden=false;
 
-  $('dirTxt').textContent='ri: '+shortName(dir);
+  $('dirTxt').textContent=shortName(dir);
   $('dirBtn').disabled = D.length<2;
   const m=minsTo(runs[0].when);
   const el=$('mins');
-  el.className='mins'+(String(m).length>1?' two':'');
-  el.innerHTML='<span>'+m+'&prime;</span>';
-  $('atTxt').textContent='at '+hhmm(runs[0].when);
-  $('platTxt').textContent = runs[0].track ? 'Platform '+runs[0].track : '';
+  el.className='mins'+(m>9 || m===0 ? ' two':'');
+  el.textContent = m===0 ? 'now' : m;
+  $('hero').querySelector('.cap').textContent = m===0 ? 'arriving' : 'arriving in';
+  $('unit').textContent = m===0 ? '' : m===1 ? 'minute' : 'minutes';
+  $('hero').title = 'at '+hhmm(runs[0].when)+(runs[0].track ? ', platform '+runs[0].track : '');
   setMood(moodOf(m));
   drawChips();
   drawRows(runs);
 }
 
 function drawRows(runs){
-  const src = tab==='next' ? runs.slice(1,4) : (lastRuns||[]);
+  const src = tab==='next' ? runs.slice(1,3) : (lastRuns||[]);
   $('tabNext').setAttribute('aria-selected', String(tab==='next'));
   $('tabLast').setAttribute('aria-selected', String(tab==='last'));
   if(tab==='last' && !lastRuns){ $('rows').innerHTML='<div class="empty">checking…</div>'; return; }
@@ -177,7 +176,7 @@ async function loadLast(){
 }
 
 function setPin(on){
-  $('pinBtn').dataset.on=String(on); $('pinTxt').textContent = on ? 'Default set' : 'Set default';
+  $('pinBtn').dataset.on=String(on); $('pinTxt').textContent = on ? 'Default configuration set' : 'Set as default configuration';
 }
 function clearPin(){ keep('kvb',null); setPin(false); }
 
