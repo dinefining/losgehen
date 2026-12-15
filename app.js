@@ -1,6 +1,9 @@
+// Stops are found by name at runtime (Transitous stop IDs aren't always the official ones).
+// Any one stop of the station is enough: Transitous returns departures for all stops with the same name.
 const STOPS=[
-  {id:'de-DELFI_de:05315:11710', name:'Friesenplatz'}
+  {name:'Friesenplatz', q:'Köln Friesenplatz', lat:50.9406, lon:6.9403}
 ];
+const GEO='https://api.transitous.org/api/v1/geocode';
 const BASE='https://api.transitous.org/api/v1/stoptimes';
 const PROXY='https://api.allorigins.win/raw?url=';
 const $=id=>document.getElementById(id);
@@ -27,11 +30,31 @@ async function grab(u){
 }
 const url=(id,n,time)=>`${BASE}?stopId=${encodeURIComponent(id)}&n=${n}`+(time?`&time=${encodeURIComponent(time)}`:'')+`&_=${Date.now()}`;
 
+const stopKey=st=>'kvbStop:'+st.name;
+async function findStop(st){
+  const j=await grab(`${GEO}?text=${encodeURIComponent(st.q)}&type=STOP`);
+  const near=m=>Math.abs(m.lat-st.lat)<0.01 && Math.abs(m.lon-st.lon)<0.015;
+  const hits=(Array.isArray(j)?j:[]).filter(m=>m.id && (!m.type||m.type==='STOP'));
+  const m=hits.find(m=>near(m) && (m.name||'').includes(st.name)) || hits.find(near);
+  if(!m) throw 0;
+  try{ localStorage.setItem(stopKey(st), m.id); }catch(e){}
+  return m.id;
+}
+async function timesFor(st){
+  let id=null; try{ id=localStorage.getItem(stopKey(st)); }catch(e){}
+  if(id){
+    try{ const j=await grab(url(id,40)); if((j.stopTimes||[]).length) return j.stopTimes; }catch(e){}
+    try{ localStorage.removeItem(stopKey(st)); }catch(e){}
+  }
+  id=await findStop(st);
+  const j=await grab(url(id,40));
+  return j.stopTimes||[];
+}
 async function load(){
   const res=await Promise.all(STOPS.map(async st=>{
     try{
-      const j=await grab(url(st.id,40));
-      return (j.stopTimes||[]).filter(s=>s.place).map(s=>({...s, stop:st.name}));
+      const t=await timesFor(st);
+      return t.filter(s=>s.place).map(s=>({...s, stop:st.name}));
     }catch(e){ return []; }
   }));
   all=res.flat();
@@ -125,7 +148,9 @@ async function loadLast(){
   const d=new Date(); d.setHours(22,30,0,0);
   const res=await Promise.all(STOPS.map(async st=>{
     try{
-      const j=await grab(url(st.id,60,d.toISOString()));
+      let id=null; try{ id=localStorage.getItem(stopKey(st)); }catch(e){}
+      if(!id) id=await findStop(st);
+      const j=await grab(url(id,60,d.toISOString()));
       return (j.stopTimes||[]).filter(s=>s.place).map(s=>({...s, stop:st.name}));
     }catch(e){ return []; }
   }));
