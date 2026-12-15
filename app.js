@@ -1,6 +1,5 @@
 const STOPS=[
-  {id:'de-DELFI_de:05315:15411:1:11', name:'Niehl Nord'},
-  {id:'de-DELFI_de:05315:15413:1:11', name:'Niehl Sebastianstr.'}
+  {id:'de-DELFI_de:05315:11710', name:'Friesenplatz'}
 ];
 const BASE='https://api.transitous.org/api/v1/stoptimes';
 const PROXY='https://api.allorigins.win/raw?url=';
@@ -85,9 +84,9 @@ function setMood(m){
 function draw(){
   const L=lines();
   if(!L.length){ fail('nothing running right now'); return; }
-  if(!L.includes(line)) line = L.includes('12') ? '12' : L[0];
+  if(!L.includes(line)) line = L.includes('4') ? '4' : L[0];
   const D=dirs();
-  if(!D.includes(dir)) dir = D.find(x=>/Zollstock/.test(x)) || D[0];
+  if(!D.includes(dir)) dir = D.find(x=>/Schlebusch/.test(x)) || D[0];
 
   drawChips();
   $('dirTxt').textContent='ri: '+shortName(dir);
