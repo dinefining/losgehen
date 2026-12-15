@@ -40,9 +40,14 @@ async function grab(u){
   const r=await fetchT(u,8000); if(!r.ok) throw 0; return await r.json();
 }
 const url=(id,n,time)=>`${BASE}?stopId=${encodeURIComponent(id)}&n=${n}`+(time?`&time=${encodeURIComponent(time)}`:'')+`&_=${Date.now()}`;
-const geocode=async q=>{
-  const j=await grab(`${GEO}?text=${encodeURIComponent(q)}&type=STOP`);
-  return (Array.isArray(j)?j:[]).filter(m=>m.id && (!m.type||m.type==='STOP'));
+// Search near the current stop first, so "Neumarkt" means Köln Neumarkt before the Bavarian one.
+const geocode=async(q,near)=>{
+  const bias = near && near.lat ? `&place=${near.lat},${near.lon}&placeBias=5` : '';
+  const j=await grab(`${GEO}?text=${encodeURIComponent(q)}&type=STOP${bias}`);
+  const hits=(Array.isArray(j)?j:[]).filter(m=>m.id && (!m.type||m.type==='STOP'));
+  if(!near || !near.lat) return hits;
+  const close=m=>Math.abs(m.lat-near.lat)<0.45 && Math.abs(m.lon-near.lon)<0.7; // roughly 50 km
+  return [...hits.filter(close), ...hits.filter(m=>!close(m))];
 };
 
 async function findDefault(){
@@ -192,7 +197,7 @@ input.addEventListener('input',()=>{
   if(q.length<2){ closeSugg(); return; }
   searchT=setTimeout(async()=>{
     const n=++searchN;
-    let hits=[]; try{ hits=await geocode(q); }catch(e){}
+    let hits=[]; try{ hits=await geocode(q, stop.lat ? stop : DEFAULT_STOP); }catch(e){}
     if(n!==searchN || document.activeElement!==input) return;
     const seen=new Set();
     showSugg(hits.filter(m=>!seen.has(m.name) && seen.add(m.name)).slice(0,6));
@@ -211,7 +216,7 @@ sugg.addEventListener('click',e=>{
   const b=e.target.closest('button'); if(b) pick(picks[+b.dataset.i]);
 });
 function pick(m){
-  stop={id:m.id, name:m.name};
+  stop={id:m.id, name:m.name, lat:m.lat, lon:m.lon};
   closeSugg(); input.value=stopLabel(m.name); input.blur();
   all=[]; line=null; dir=null; lastRuns=null; clearPin();
   $('hero').hidden=true; $('list').hidden=true; $('msg').hidden=false; $('msg').textContent='loading';
@@ -227,7 +232,7 @@ $('tabLast').onclick=()=>{ tab='last'; drawRows(runsFor(line,dir)); if(!lastRuns
 $('msg').onclick=load;
 $('pinBtn').onclick=()=>{
   if($('pinBtn').dataset.on==='true'){ clearPin(); return; }
-  const s = stop.q ? null : {id:stop.id, name:stop.name}; // the default stop needs no saving
+  const s = stop.q ? null : {id:stop.id, name:stop.name, lat:stop.lat, lon:stop.lon}; // the default stop needs no saving
   keep('kvb', {line,dir,stop:s});
   setPin(true);
 };
