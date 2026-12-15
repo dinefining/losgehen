@@ -91,11 +91,12 @@ function fail(t){ $('hero').hidden=true; $('list').hidden=true; $('msg').hidden=
 const depart=s=>new Date(s.place.departure||s.place.scheduledDeparture);
 const live = () => {
   const now=Date.now();
-  return all.filter(s=>!s.cancelled && !s.tripCancelled && depart(s).getTime() > now-60000);
+  return all.filter(s=>named(s) && !s.cancelled && !s.tripCancelled && depart(s).getTime() > now-60000);
 };
 const byNum=(a,b)=>(+a||999)-(+b||999)||String(a).localeCompare(String(b));
 const lines=()=>[...new Set(live().map(s=>s.routeShortName))].sort(byNum);
-const allLines=()=>[...new Set(all.map(s=>s.routeShortName))].sort(byNum);
+const named=s=>s.routeShortName && s.routeShortName!=='?';
+const allLines=()=>[...new Set(all.filter(named).map(s=>s.routeShortName))].sort(byNum);
 const dirs =()=>[...new Set(live().filter(s=>s.routeShortName===line).map(s=>s.headsign))];
 
 function runsFor(l,d){
